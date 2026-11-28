@@ -35,3 +35,6 @@ AI_USAGE_LOG.md
 
 # Research report folder
 report/
+
+analysis/analyze.py
+analysis/make_synthetic_data.py
