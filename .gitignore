@@ -1,0 +1,37 @@
+
+# Python virtual environment
+.venv/
+venv/
+env/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Android / Gradle generated files
+.gradle/
+.kotlin/
+**/build/
+
+# Android local SDK configuration
+local.properties
+
+# Android Studio local settings
+.idea/
+
+# Generated sensor recordings
+data/raw/
+
+# Generated analysis results
+results/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# AI usage log
+AI_USAGE_LOG.md
+
+# Research report folder
+report/
