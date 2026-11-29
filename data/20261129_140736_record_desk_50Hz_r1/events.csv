@@ -1,0 +1,4 @@
+t_ns,wall_ms,event,detail
+617245062594841,1795941456977,accuracy,sensor=android.sensor.accelerometer;accuracy=3
+617245063158956,1795941456977,start,mode=RECORD;label=desk;hz=50;periodUs=20000
+617249945926194,1795941461860,stop,stopped_by_user

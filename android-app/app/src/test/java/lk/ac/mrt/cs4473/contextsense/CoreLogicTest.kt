@@ -65,6 +65,18 @@ class CoreLogicTest {
     }
 
     @Test
+    fun stillPhoneInADarkOrCoveredPlaceIsBagNotDesk() {
+        val r = ContextRecogniser(Thresholds(0.25, 20.0, 0.5, 2.5, darkLux = 5.0))
+        fun f(std: Double, lux: Double, near: Double) =
+            WindowFeatures(100, 9.8, std, 1.0, 0.0, 1.0, lux, lux, 1, near, 2.0, true)
+        assertEquals(PhoneContext.BAG, r.classify(f(0.05, 1.0, 1.0)))          // bag put down
+        assertEquals(PhoneContext.BAG, r.classify(f(0.05, 2.0, 0.0)))          // dark, sensor not covered
+        assertEquals(PhoneContext.BAG, r.classify(f(0.05, 100.0, 1.0)))        // covered
+        assertEquals(PhoneContext.DESK, r.classify(f(0.05, 100.0, 0.0)))       // on a lit desk
+        assertEquals(PhoneContext.DESK, r.classify(f(0.05, Double.NaN, 0.0)))  // no light sensor
+    }
+
+    @Test
     fun tallyIgnoresWindowsWhenPhoneTakenOutToStop() {
         val t = PredictionTally()
         repeat(10) { t.add(PhoneContext.POCKET) }

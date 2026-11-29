@@ -1,0 +1,5 @@
+t_ns,wall_ms,event,detail
+619801554002304,1795944013468,start,mode=RECOGNISE;label=unknown;hz=50;periodUs=20000
+619801659253189,1795944013573,accuracy,sensor=android.sensor.proximity;accuracy=3
+619807573098864,1795944019487,vibrate_already_no_dnd_access,window=2
+619861604671500,1795944073519,stop,duration_reached

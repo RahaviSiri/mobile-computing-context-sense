@@ -18,7 +18,8 @@ object ThresholdStore {
             stillStd = p.getFloat("stillStd", d.stillStd.toFloat()).toDouble(),
             handLux = p.getFloat("handLux", d.handLux.toFloat()).toDouble(),
             proxNearFrac = p.getFloat("proxNearFrac", d.proxNearFrac.toFloat()).toDouble(),
-            pocketBagStd = p.getFloat("pocketBagStd", d.pocketBagStd.toFloat()).toDouble()
+            pocketBagStd = p.getFloat("pocketBagStd", d.pocketBagStd.toFloat()).toDouble(),
+            darkLux = p.getFloat("darkLux", d.darkLux.toFloat()).toDouble()
         )
     }
 
@@ -28,6 +29,7 @@ object ThresholdStore {
             .putFloat("handLux", t.handLux.toFloat())
             .putFloat("proxNearFrac", t.proxNearFrac.toFloat())
             .putFloat("pocketBagStd", t.pocketBagStd.toFloat())
+            .putFloat("darkLux", t.darkLux.toFloat())
             .apply()
     }
 
@@ -36,6 +38,7 @@ object ThresholdStore {
         .put("handLux", t.handLux)
         .put("proxNearFrac", t.proxNearFrac)
         .put("pocketBagStd", t.pocketBagStd)
+        .put("darkLux", t.darkLux)
 }
 
 /** Everything the UI needs to display; published by the service through LiveData. */

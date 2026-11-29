@@ -154,6 +154,10 @@ def recognition_exports(sessions, out_dir: str) -> tuple[pd.DataFrame, pd.DataFr
         preds = device["pred_label"].astype(str) if not device.empty and "pred_label" in device else pd.Series(dtype=str)
         counts = preds.value_counts()
         final_prediction = str(preds.iloc[-1]) if len(preds) else "unknown"
+        # The last window is often the phone being taken out to press Stop, so the most
+        # frequent valid prediction is the better session-level answer.
+        valid_counts = counts.drop("unknown", errors="ignore")
+        majority = str(valid_counts.idxmax()) if len(valid_counts) else "unknown"
         summary_rows.append({
             "session": s.sid,
             "sampling_rate_hz": s.hz,
@@ -164,6 +168,7 @@ def recognition_exports(sessions, out_dir: str) -> tuple[pd.DataFrame, pd.DataFr
             "pocket_predictions": int(counts.get("pocket", 0)),
             "bag_predictions": int(counts.get("bag", 0)),
             "unknown_predictions": int(counts.get("unknown", 0)),
+            "majority_prediction": majority,
             "final_prediction": final_prediction,
             "true_label": s.label,
         })
@@ -401,6 +406,22 @@ def main():
     S.to_csv(os.path.join(a.out, "sessions.csv"), index=False)
     recognition_predictions, recognition_summary = recognition_exports(sessions, a.out)
     used = rec[rec["valid"] & ~rec["dropped"]]
+
+    # Accuracy, confusion matrices and threshold tuning need labelled Record sessions.
+    # With only Recognise sessions, report their predictions and stop cleanly.
+    if used.empty:
+        print("\nNo labelled Record-mode windows found, so accuracy / confusion matrices / "
+              "tuned thresholds cannot be computed.")
+        if not recognition_summary.empty:
+            print("\nRecognise sessions (predictions per session):")
+            cols = ["session", "windows_logged", "desk_predictions", "hand_predictions",
+                    "pocket_predictions", "bag_predictions", "majority_prediction"]
+            print(recognition_summary[cols].to_string(index=False))
+        print(f"\nWrote {a.out}/sessions.csv, {a.out}/recognition_predictions.csv and "
+              f"{a.out}/recognition_session_summary.csv")
+        print("For the full analysis, add Record-mode sessions (desk, hand, pocket, bag) to "
+              f"{a.data}/ and run again.")
+        return
     counts = used.pivot_table(index="true_label", columns="hz", values="window_idx", aggfunc="count",
                               fill_value=0).reindex(cx.LABELS).fillna(0).astype(int)
     counts.to_csv(os.path.join(a.out, "windows_per_context_rate.csv"))

@@ -71,12 +71,23 @@ def test_rules():
         valid=[True] * 5))
     assert list(cx.classify(f, t)) == ["desk", "hand", "pocket", "bag", "bag"]
 
+# A still phone in a dark or covered place (a bag put down) must be bag, not desk.
+def test_still_and_dark_is_bag():
+    t = cx.Thresholds(stillStd=0.25, handLux=20, proxNearFrac=0.5, pocketBagStd=2.5, darkLux=5)
+    f = pd.DataFrame(dict(
+        mag_std=[0.05, 0.05, 0.05, 0.05, 0.05],
+        light_mean=[1, 2, 100, 100, float("nan")],
+        prox_near_frac=[1, 0, 1, 0, 0],
+        valid=[True] * 5))
+    assert list(cx.classify(f, t)) == ["bag", "bag", "bag", "desk", "desk"]
+
 # This test checks whether your threshold-tuning function can find suitable thresholds from labelled data.
 def test_tuning_recovers_separable_thresholds():
     rng = np.random.default_rng(3)
     rows = []
     for lab, std, lux, near in [("desk", 0.05, 300, 0), ("hand", 1.5, 200, 0),
-                                ("pocket", 3.5, 2, 1), ("bag", 1.6, 4, 1)]:
+                                ("pocket", 3.5, 2, 1), ("bag", 1.6, 4, 1),
+                                ("bag", 0.05, 1, 1)]:                     # bag put down
         for _ in range(60):
             rows.append(dict(true_label=lab, mag_std=std * rng.uniform(0.8, 1.2),
                              light_mean=lux * rng.uniform(0.8, 1.2), prox_near_frac=near, valid=True))

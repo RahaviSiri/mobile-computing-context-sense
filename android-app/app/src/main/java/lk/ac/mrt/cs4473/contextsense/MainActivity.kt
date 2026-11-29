@@ -349,10 +349,11 @@ class MainActivity : AppCompatActivity() {
             box.addView(input)
             return input
         }
-        val still = field("stillStd (m/s²): below = DESK", t.stillStd)
+        val still = field("stillStd (m/s²): below = still (DESK, or BAG if dark)", t.stillStd)
         val lux = field("handLux (lx): at/above & not covered = HAND", t.handLux)
         val near = field("proxNearFrac (0-1): at/above = covered", t.proxNearFrac)
         val pb = field("pocketBagStd (m/s²): at/above = POCKET else BAG", t.pocketBagStd)
+        val dark = field("darkLux (lx): still & below (or covered) = BAG", t.darkLux)
         AlertDialog.Builder(this)
             .setTitle("Rule thresholds")
             .setView(box)
@@ -362,7 +363,8 @@ class MainActivity : AppCompatActivity() {
                         stillStd = still.text.toString().toDoubleOrNull() ?: t.stillStd,
                         handLux = lux.text.toString().toDoubleOrNull() ?: t.handLux,
                         proxNearFrac = near.text.toString().toDoubleOrNull() ?: t.proxNearFrac,
-                        pocketBagStd = pb.text.toString().toDoubleOrNull() ?: t.pocketBagStd
+                        pocketBagStd = pb.text.toString().toDoubleOrNull() ?: t.pocketBagStd,
+                        darkLux = dark.text.toString().toDoubleOrNull() ?: t.darkLux
                     )
                 )
                 Toast.makeText(this, "Saved - used from the next session", Toast.LENGTH_SHORT).show()
@@ -385,14 +387,23 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Zips every session folder and opens the Android share sheet (Drive, email, …).
-     *  An alternative is `adb pull` - see the execution guide. */
+    /** Zips every Record-mode session folder and opens the Android share sheet (Drive, email, …).
+     *  Recognise sessions stay saved on the phone but are left out of the ZIP; the folder
+     *  name contains the mode ("<time>_recognise_<label>_…"). They can still be copied with
+     *  `adb pull` if the auto-silent twist or evaluation runs are needed - see the execution guide. */
     private fun exportZip() {
         val root = SensorRecordingService.sessionsRoot(this)
-        val files = root.walkTopDown().filter { it.isFile }.toList()
+        val dirs = root.listFiles()?.filter { it.isDirectory } ?: emptyList()
+        val (recognise, record) = dirs.partition { "_${Mode.RECOGNISE.name.lowercase()}_" in it.name }
+        val files = record.flatMap { d -> d.walkTopDown().filter { it.isFile }.toList() }
         if (files.isEmpty()) {
-            Toast.makeText(this, "No sessions yet", Toast.LENGTH_SHORT).show()
+            val why = if (recognise.isNotEmpty()) " (Recognise sessions are not exported)" else ""
+            Toast.makeText(this, "No Record sessions to export$why", Toast.LENGTH_LONG).show()
             return
+        }
+        if (recognise.isNotEmpty()) {
+            Toast.makeText(this, "Exporting ${record.size} Record sessions; " +
+                "${recognise.size} Recognise sessions skipped", Toast.LENGTH_LONG).show()
         }
         val outDir = File(cacheDir, "exports").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
