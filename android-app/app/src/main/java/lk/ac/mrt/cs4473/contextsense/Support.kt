@@ -58,6 +58,8 @@ data class SessionStatus(
     val lastAx: Float = 0f, val lastAy: Float = 0f, val lastAz: Float = 0f,
     val lastLight: Float = Float.NaN,
     val lastProx: Float = Float.NaN,
+    /** Whole-session result, set only when a session has finished. */
+    val summary: PredictionSummary? = null,
     val message: String = ""
 ) {
     enum class State { IDLE, COUNTDOWN, RECORDING }

@@ -63,4 +63,31 @@ class CoreLogicTest {
         assertEquals(PhoneContext.BAG, r.classify(f(1.5, 3.0, 1.0)))
         assertEquals(PhoneContext.BAG, r.classify(f(1.5, Double.NaN, 0.0)))
     }
+
+    @Test
+    fun tallyIgnoresWindowsWhenPhoneTakenOutToStop() {
+        val t = PredictionTally()
+        repeat(10) { t.add(PhoneContext.POCKET) }
+        t.add(PhoneContext.HAND); t.add(PhoneContext.DESK)    // taking it out to press Stop
+        val r = t.summarise(trimTail = 2, trueLabel = PhoneContext.POCKET)
+        assertEquals(PhoneContext.POCKET, r.verdict)
+        assertEquals(10, r.windowsUsed)
+        assertEquals(2, r.trimmed)
+        assertEquals(10, r.correct)
+        assertEquals(10, r.evaluated)
+        assertEquals(0, r.counts[PhoneContext.DESK])
+    }
+
+    @Test
+    fun tallyCountsUnknownSeparatelyAndKeepsOneWindow() {
+        val t = PredictionTally()
+        t.add(PhoneContext.UNKNOWN)
+        assertNull(t.summarise(2).verdict)
+        assertEquals(1, t.summarise(2).windowsUsed)            // never trims everything
+        t.add(PhoneContext.BAG); t.add(PhoneContext.BAG); t.add(PhoneContext.DESK)
+        val r = t.summarise(0)
+        assertEquals(PhoneContext.BAG, r.verdict)
+        assertEquals(1, r.unknown)
+        assertEquals(0, r.evaluated)                           // no true label given
+    }
 }
