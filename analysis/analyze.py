@@ -229,6 +229,38 @@ def decimation_experiment(sessions, drop_first) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def live_accuracy(sessions, drop_first: int) -> pd.DataFrame:
+    """Accuracy of the predictions the phone showed LIVE, for Recognise *Evaluation runs*
+    (Recognise mode with a true label). Uses the phone's own pred_label from windows.csv.
+
+    Windows left out, so the number matches what the app reports after a session:
+      - the first `drop_first` windows (phone still being put in place),
+      - invalid windows (too few samples),
+      - the final windows the app trimmed because the user took the phone out to press
+        Stop (meta.json -> prediction_summary.trimmed_tail_windows; 0 for older sessions).
+    """
+    rows = []
+    for s in sessions:
+        if s.mode != "recognise" or s.label == "unknown" or s.device_windows.empty:
+            continue
+        w = s.device_windows.sort_values("window_idx")
+        trim = int((s.meta.get("prediction_summary") or {}).get("trimmed_tail_windows", 0) or 0)
+        if trim > 0:
+            w = w.iloc[:-trim] if len(w) > trim else w.iloc[:1]
+        w = w[(w["window_idx"] >= drop_first) & (w["valid"].astype(int) == 1)]
+        preds = w["pred_label"].astype(str)
+        counts = preds.value_counts()
+        correct = int((preds == s.label).sum())
+        rows.append(dict(
+            session=s.sid, true_label=s.label, hz=s.hz, run=s.run,
+            windows=len(w), correct=correct,
+            accuracy=correct / len(w) if len(w) else np.nan,
+            majority_prediction=str(counts.idxmax()) if len(counts) else "unknown",
+            **{f"{lab}_predictions": int(counts.get(lab, 0)) for lab in cx.LABELS},
+            trimmed_tail_windows=trim))
+    return pd.DataFrame(rows)
+
+
 def twist_analysis(sessions) -> pd.DataFrame:
     """Auto-silent twist, from Recognise sessions with the twist switched on.
 
@@ -405,6 +437,15 @@ def main():
     S = pd.DataFrame(srows)
     S.to_csv(os.path.join(a.out, "sessions.csv"), index=False)
     recognition_predictions, recognition_summary = recognition_exports(sessions, a.out)
+    LIVE = live_accuracy(sessions, a.drop_first)
+    LIVE.to_csv(os.path.join(a.out, "live_accuracy.csv"), index=False)
+    if not LIVE.empty:
+        live_cols = ["session", "true_label", "windows", "correct", "accuracy", "majority_prediction"]
+        print("\nLive accuracy of Recognise evaluation runs (results/live_accuracy.csv):")
+        print(LIVE[live_cols].round(3).to_string(index=False))
+        tot = LIVE["windows"].sum()
+        if tot:
+            print(f"Overall: {LIVE['correct'].sum()}/{tot} = {100 * LIVE['correct'].sum() / tot:.1f}%")
     used = rec[rec["valid"] & ~rec["dropped"]]
 
     # Accuracy, confusion matrices and threshold tuning need labelled Record sessions.
@@ -417,8 +458,8 @@ def main():
             cols = ["session", "windows_logged", "desk_predictions", "hand_predictions",
                     "pocket_predictions", "bag_predictions", "majority_prediction"]
             print(recognition_summary[cols].to_string(index=False))
-        print(f"\nWrote {a.out}/sessions.csv, {a.out}/recognition_predictions.csv and "
-              f"{a.out}/recognition_session_summary.csv")
+        print(f"\nWrote {a.out}/sessions.csv, {a.out}/recognition_predictions.csv, "
+              f"{a.out}/recognition_session_summary.csv and {a.out}/live_accuracy.csv")
         print("For the full analysis, add Record-mode sessions (desk, hand, pocket, bag) to "
               f"{a.data}/ and run again.")
         return
@@ -575,6 +616,11 @@ def main():
         md += [f"## Confusion matrix {hz} Hz (rows = true)", "", cms[hz].to_markdown(), ""]
     md += ["## Per-class recall / precision", "", CL.round(3).to_markdown(index=False), "",
            "## Tuned thresholds (enter in the app)", "", "```json", json.dumps(final, indent=2), "```", ""]
+    if not LIVE.empty:
+        tot = int(LIVE["windows"].sum())
+        overall = f"{100 * LIVE['correct'].sum() / tot:.1f}% ({int(LIVE['correct'].sum())}/{tot})" if tot else "n/a"
+        md += ["## Live accuracy (Recognise evaluation runs, phone predictions)", "",
+               f"Overall: {overall}", "", LIVE.round(3).to_markdown(index=False), ""]
     if not C.empty:
         md += ["## Phone vs Python consistency", "", C.round(4).to_markdown(index=False), ""]
     if not D.empty:

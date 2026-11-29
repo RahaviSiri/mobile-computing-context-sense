@@ -146,6 +146,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshSessionList()
+        importFromPc()
     }
 
     private fun bindViews() {
@@ -354,7 +355,16 @@ class MainActivity : AppCompatActivity() {
         val near = field("proxNearFrac (0-1): at/above = covered", t.proxNearFrac)
         val pb = field("pocketBagStd (m/s²): at/above = POCKET else BAG", t.pocketBagStd)
         val dark = field("darkLux (lx): still & below (or covered) = BAG", t.darkLux)
-        AlertDialog.Builder(this)
+        lateinit var dialog: AlertDialog
+        // Import results/thresholds_tuned.json written by analysis/analyze.py (no typing).
+        box.addView(Button(this).apply {
+            text = "Import thresholds_tuned.json…"
+            setOnClickListener {
+                dialog.dismiss()
+                pickThresholdFile.launch(arrayOf("*/*"))   // .json has no reliable MIME type
+            }
+        }, 0)
+        dialog = AlertDialog.Builder(this)
             .setTitle("Rule thresholds")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
@@ -374,6 +384,50 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** File picker for thresholds_tuned.json (sent to the phone by Drive, WhatsApp, USB, …). */
+    private val pickThresholdFile =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) importThresholds(uri)
+        }
+
+    /**
+     * Reads thresholds_tuned.json and saves it. The file holds one set per sampling rate
+     * ("50Hz", "25Hz", …) plus "all_rates"; the set for the currently selected rate is used,
+     * falling back to "all_rates". A plain {"stillStd": …} object is accepted too.
+     * Missing keys keep their current value; impossible values are rejected.
+     */
+    private fun importThresholds(uri: android.net.Uri) {
+        val hz = rates[spnRate.selectedItemPosition]
+        val result = runCatching {
+            val text = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+            ThresholdStore.parseTuned(text, hz, ThresholdStore.load(this))
+        }
+        result.onSuccess { (_, t) -> ThresholdStore.save(this, t) }
+        showImportResult(result, "file")
+    }
+
+    /** Picks up thresholds_tuned.json pushed from the PC by tools/push_thresholds.py. */
+    private fun importFromPc() {
+        if (SensorRecordingService.status.value?.state != SessionStatus.State.IDLE) return
+        val result = ThresholdStore.importInbox(this, rates[spnRate.selectedItemPosition]) ?: return
+        showImportResult(result, "PC (USB)")
+    }
+
+    private fun showImportResult(result: Result<Pair<String, Thresholds>>, source: String) {
+        result.onSuccess { (key, t) ->
+            AlertDialog.Builder(this)
+                .setTitle("Thresholds imported from $source ($key)")
+                .setMessage(String.format(Locale.US,
+                    "stillStd = %.4f\nhandLux = %.2f\nproxNearFrac = %.2f\npocketBagStd = %.4f\ndarkLux = %.2f\n\n" +
+                        "Used from the next session.",
+                    t.stillStd, t.handLux, t.proxNearFrac, t.pocketBagStd, t.darkLux))
+                .setPositiveButton("OK", null)
+                .show()
+        }.onFailure { e ->
+            Toast.makeText(this, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     /** Shows the sensor details we must report (name, vendor, min delay, range...). */
     private fun showSensorInfo() {
         val sm = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -387,23 +441,25 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Zips every Record-mode session folder and opens the Android share sheet (Drive, email, …).
-     *  Recognise sessions stay saved on the phone but are left out of the ZIP; the folder
-     *  name contains the mode ("<time>_recognise_<label>_…"). They can still be copied with
-     *  `adb pull` if the auto-silent twist or evaluation runs are needed - see the execution guide. */
+    /** Zips the labelled session folders and opens the Android share sheet (Drive, email, …).
+     *  Exported: Record sessions and Recognise *Evaluation runs* (they have a true label, so
+     *  analyze.py can measure live accuracy). Skipped: plain Recognise sessions without a
+     *  label ("<time>_recognise_unknown_…"); they stay on the phone and can still be copied
+     *  with `adb pull` if needed (e.g. for the auto-silent twist) - see the execution guide. */
     private fun exportZip() {
         val root = SensorRecordingService.sessionsRoot(this)
         val dirs = root.listFiles()?.filter { it.isDirectory } ?: emptyList()
-        val (recognise, record) = dirs.partition { "_${Mode.RECOGNISE.name.lowercase()}_" in it.name }
-        val files = record.flatMap { d -> d.walkTopDown().filter { it.isFile }.toList() }
+        val unlabelled = "_${Mode.RECOGNISE.name.lowercase()}_${PhoneContext.UNKNOWN.label}_"
+        val (skipped, exported) = dirs.partition { unlabelled in it.name }
+        val files = exported.flatMap { d -> d.walkTopDown().filter { it.isFile }.toList() }
         if (files.isEmpty()) {
-            val why = if (recognise.isNotEmpty()) " (Recognise sessions are not exported)" else ""
-            Toast.makeText(this, "No Record sessions to export$why", Toast.LENGTH_LONG).show()
+            val why = if (skipped.isNotEmpty()) " (unlabelled Recognise sessions are not exported)" else ""
+            Toast.makeText(this, "No labelled sessions to export$why", Toast.LENGTH_LONG).show()
             return
         }
-        if (recognise.isNotEmpty()) {
-            Toast.makeText(this, "Exporting ${record.size} Record sessions; " +
-                "${recognise.size} Recognise sessions skipped", Toast.LENGTH_LONG).show()
+        if (skipped.isNotEmpty()) {
+            Toast.makeText(this, "Exporting ${exported.size} labelled sessions; " +
+                "${skipped.size} unlabelled Recognise sessions skipped", Toast.LENGTH_LONG).show()
         }
         val outDir = File(cacheDir, "exports").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
