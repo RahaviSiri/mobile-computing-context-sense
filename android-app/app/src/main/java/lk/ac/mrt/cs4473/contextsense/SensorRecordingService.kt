@@ -275,7 +275,22 @@ class SensorRecordingService : Service(), SensorEventListener {
             logger?.flush()
             logger?.close()
             val summary = "Saved $sessionId ($windowsDone windows)"
-            status.postValue(SessionStatus(message = summary))
+            status.postValue(
+                SessionStatus(
+                    state = SessionStatus.State.IDLE,
+                    sessionId = sessionId,
+                    mode = mode,
+                    trueLabel = trueLabel,
+                    targetHz = targetHz,
+                    plannedS = durationS,
+                    windows = windowsDone,
+                    lastFeatures = lastFeatures,
+                    lastPrediction = lastPred,
+                    liveCorrect = liveCorrect,
+                    liveEvaluated = liveEvaluated,
+                    message = summary
+                )
+            )
             mainHandler.post {
                 cue()
                 stopEverything()

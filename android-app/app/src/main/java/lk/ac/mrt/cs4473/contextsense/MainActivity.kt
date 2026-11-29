@@ -227,8 +227,17 @@ class MainActivity : AppCompatActivity() {
 
         // ---- Recognise mode: the prediction is the main output ----
         if (s.mode == Mode.RECOGNISE || isRecognise) {
-            val p = if (busy) s.lastPrediction else null
-            txtPrediction.text = p?.label?.uppercase() ?: if (busy) "…" else "—"
+//            val p = if (busy) s.lastPrediction else null
+//            txtPrediction.text = p?.label?.uppercase() ?: if (busy) "…" else "—"
+            val p = s.lastPrediction
+
+            txtPrediction.text = when {
+                p != null -> p.label.uppercase()
+                busy -> "…"
+                s.mode == Mode.RECOGNISE && s.sessionId.isNotEmpty() ->
+                    "NO PREDICTION"
+                else -> "—"
+            }
             txtPrediction.setTextColor(
                 ContextCompat.getColor(
                     this, when (p) {

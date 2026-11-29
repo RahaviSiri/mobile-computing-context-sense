@@ -36,9 +36,6 @@ AI_USAGE_LOG.md
 # Research report folder
 report/
 
-analysis/analyze.py
-analysis/make_synthetic_data.py
-
 Exp.md
 Results_Explanations.md
 texput.log
