@@ -21,6 +21,7 @@ local.properties
 .idea/
 
 # Generated sensor recordings
+data/
 data/raw/
 
 # Generated analysis results
