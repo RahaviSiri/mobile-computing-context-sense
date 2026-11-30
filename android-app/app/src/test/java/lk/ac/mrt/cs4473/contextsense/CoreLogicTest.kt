@@ -63,4 +63,43 @@ class CoreLogicTest {
         assertEquals(PhoneContext.BAG, r.classify(f(1.5, 3.0, 1.0)))
         assertEquals(PhoneContext.BAG, r.classify(f(1.5, Double.NaN, 0.0)))
     }
+
+    @Test
+    fun stillPhoneInADarkOrCoveredPlaceIsBagNotDesk() {
+        val r = ContextRecogniser(Thresholds(0.25, 20.0, 0.5, 2.5, darkLux = 5.0))
+        fun f(std: Double, lux: Double, near: Double) =
+            WindowFeatures(100, 9.8, std, 1.0, 0.0, 1.0, lux, lux, 1, near, 2.0, true)
+        assertEquals(PhoneContext.BAG, r.classify(f(0.05, 1.0, 1.0)))          // bag put down
+        assertEquals(PhoneContext.BAG, r.classify(f(0.05, 2.0, 0.0)))          // dark, sensor not covered
+        assertEquals(PhoneContext.BAG, r.classify(f(0.05, 100.0, 1.0)))        // covered
+        assertEquals(PhoneContext.DESK, r.classify(f(0.05, 100.0, 0.0)))       // on a lit desk
+        assertEquals(PhoneContext.DESK, r.classify(f(0.05, Double.NaN, 0.0)))  // no light sensor
+    }
+
+    @Test
+    fun tallyIgnoresWindowsWhenPhoneTakenOutToStop() {
+        val t = PredictionTally()
+        repeat(10) { t.add(PhoneContext.POCKET) }
+        t.add(PhoneContext.HAND); t.add(PhoneContext.DESK)    // taking it out to press Stop
+        val r = t.summarise(trimTail = 2, trueLabel = PhoneContext.POCKET)
+        assertEquals(PhoneContext.POCKET, r.verdict)
+        assertEquals(10, r.windowsUsed)
+        assertEquals(2, r.trimmed)
+        assertEquals(10, r.correct)
+        assertEquals(10, r.evaluated)
+        assertEquals(0, r.counts[PhoneContext.DESK])
+    }
+
+    @Test
+    fun tallyCountsUnknownSeparatelyAndKeepsOneWindow() {
+        val t = PredictionTally()
+        t.add(PhoneContext.UNKNOWN)
+        assertNull(t.summarise(2).verdict)
+        assertEquals(1, t.summarise(2).windowsUsed)            // never trims everything
+        t.add(PhoneContext.BAG); t.add(PhoneContext.BAG); t.add(PhoneContext.DESK)
+        val r = t.summarise(0)
+        assertEquals(PhoneContext.BAG, r.verdict)
+        assertEquals(1, r.unknown)
+        assertEquals(0, r.evaluated)                           // no true label given
+    }
 }

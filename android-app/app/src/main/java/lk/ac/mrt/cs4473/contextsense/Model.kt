@@ -70,8 +70,9 @@ data class WindowFeatures(
 
 /** Rule thresholds. Default values are only starting guesses; tune them from Record-mode data. */
 data class Thresholds(
-    val stillStd: Double = 0.25,      // magStd below this -> phone is still -> DESK
+    val stillStd: Double = 0.25,      // magStd below this -> phone is still (DESK, or BAG if dark)
     val handLux: Double = 20.0,       // light at/above this (and not covered) -> HAND
     val proxNearFrac: Double = 0.5,   // proxNearFrac at/above this -> sensor is covered
-    val pocketBagStd: Double = 2.5    // when covered & moving: magStd at/above -> POCKET, else BAG
+    val pocketBagStd: Double = 2.5,   // when covered & moving: magStd at/above -> POCKET, else BAG
+    val darkLux: Double = 5.0         // still & light below this (or covered) -> BAG, not DESK
 )

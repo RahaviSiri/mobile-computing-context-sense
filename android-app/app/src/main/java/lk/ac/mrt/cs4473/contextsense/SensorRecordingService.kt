@@ -66,6 +66,10 @@ class SensorRecordingService : Service(), SensorEventListener {
         /** Non-DESK windows needed before the ringer is restored (~4 s, avoids flapping). */
         const val RESTORE_WINDOWS = 2
 
+        /** Final windows (~4 s) ignored in the session summary when the user presses Stop,
+         *  because they cover taking the phone out of the pocket/bag. */
+        const val STOP_TRIM_WINDOWS = 2
+
         const val WINDOW_SECONDS = 2.0
         private const val NOTIF_CHANNEL = "recording"
         private const val NOTIF_ID = 42
@@ -103,6 +107,7 @@ class SensorRecordingService : Service(), SensorEventListener {
     private var decimator: SampleDecimator? = null
     private var windowBuffer: WindowBuffer? = null
     private val recogniser = ContextRecogniser()
+    private var tally = PredictionTally()
     private var silent: SilentModeController? = null
 
     // Latest values of the on-change sensors (sample-and-hold).
@@ -224,6 +229,8 @@ class SensorRecordingService : Service(), SensorEventListener {
         lastProxCm = Float.NaN; lastProxNear = false
         firstSampleNs = -1L; lastSampleNs = -1L
         windowsDone = 0; liveCorrect = 0; liveEvaluated = 0; accuracyChanges = 0
+        tally = PredictionTally()
+        lastFeatures = null; lastPred = null
         startWallMs = System.currentTimeMillis()
         startElapsedNs = SystemClock.elapsedRealtimeNanos()
 
@@ -271,10 +278,18 @@ class SensorRecordingService : Service(), SensorEventListener {
         h?.post {
             silent?.onSessionEnd()        // never leave the phone silenced by us
             logEvent("stop", reason)
-            writeMeta(reason)
+            // A timed stop happens with the phone still in place, so nothing is trimmed.
+            val trim = if (reason == "stopped_by_user") STOP_TRIM_WINDOWS else 0
+            val result = tally.summarise(trim, trueLabel)
+            writeMeta(reason, result)
             logger?.flush()
             logger?.close()
-            val summary = "Saved $sessionId ($windowsDone windows)"
+            val how = when (reason) {
+                "duration_reached" -> "Auto-stopped after $durationS s"
+                "stopped_by_user" -> "Stopped"
+                else -> "Ended ($reason)"
+            }
+            val summary = "$how · saved $sessionId ($windowsDone windows)"
             status.postValue(
                 SessionStatus(
                     state = SessionStatus.State.IDLE,
@@ -288,6 +303,7 @@ class SensorRecordingService : Service(), SensorEventListener {
                     lastPrediction = lastPred,
                     liveCorrect = liveCorrect,
                     liveEvaluated = liveEvaluated,
+                    summary = result,
                     message = summary
                 )
             )
@@ -366,6 +382,7 @@ class SensorRecordingService : Service(), SensorEventListener {
         val f = FeatureExtractor.extract(w, expected, WINDOW_SECONDS)
         val pred = recogniser.classify(f)
         logger?.writeWindow(w, f, trueLabel, pred)
+        tally.add(pred)
         windowsDone++
         if (trueLabel != PhoneContext.UNKNOWN && f.valid) {
             liveEvaluated++
@@ -414,7 +431,7 @@ class SensorRecordingService : Service(), SensorEventListener {
         )
     }
 
-    private fun writeMeta(stopReason: String) {
+    private fun writeMeta(stopReason: String, result: PredictionSummary) {
         val dec = decimator
         val bm = getSystemService(BATTERY_SERVICE) as BatteryManager
         val spanS = if (lastSampleNs > firstSampleNs) (lastSampleNs - firstSampleNs) / 1e9 else 0.0
@@ -447,6 +464,15 @@ class SensorRecordingService : Service(), SensorEventListener {
             .put("silent_restore_enabled", restoreEnabled)
             .put("silent_restore_windows", RESTORE_WINDOWS)
             .put("evaluation_label_set", trueLabel != PhoneContext.UNKNOWN)
+            // Whole-session result; live_correct/live_evaluated above stay untrimmed.
+            .put("prediction_summary", JSONObject()
+                .put("verdict", result.verdict?.label ?: "none")
+                .put("counts", JSONObject().apply { result.counts.forEach { (c, n) -> put(c.label, n) } })
+                .put("unknown", result.unknown)
+                .put("windows_used", result.windowsUsed)
+                .put("trimmed_tail_windows", result.trimmed)
+                .put("correct", result.correct)
+                .put("evaluated", result.evaluated))
             .put("thresholds", ThresholdStore.toJson(recogniser.thresholds))
             .put("battery", JSONObject()
                 .put("charge_counter_start_uAh", chargeStartUAh)

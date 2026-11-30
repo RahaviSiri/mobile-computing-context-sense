@@ -46,13 +46,19 @@ import java.util.zip.ZipOutputStream
  *  RECORD    - asks for the ground truth (label, run, duration, countdown, notes) and does
  *              NOT show the prediction, so the experimenter cannot be influenced by it.
  *  RECOGNISE - asks for nothing except the rate and the twist options, and shows the live
- *              prediction in large text plus the current ringer mode. Runs until Stop.
+ *              prediction in large text plus the current ringer mode. Runs until Stop, or
+ *              with "Auto-stop after 30/60 s" stops itself so the phone never has to be
+ *              taken out of the pocket/bag mid-session.
  *              "Evaluation run" optionally reveals the label inputs, only for measuring
  *              live accuracy and twist false triggers.
  */
 class MainActivity : AppCompatActivity() {
 
     private val rates = listOf(5, 25, 50)
+    /** Recognise-mode auto-stop choices in seconds; 0 = run until Stop. */
+    private val autoStops = listOf(0, 30, 60)
+    /** Time to put the phone in the pocket/bag before an auto-stop session starts. */
+    private val autoStopCountdownS = 5
 
     private lateinit var grpMode: RadioGroup
     private lateinit var radRecognise: RadioButton
@@ -69,6 +75,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swSilent: MaterialSwitch
     private lateinit var swRestore: MaterialSwitch
     private lateinit var edtSilentWindows: EditText
+    private lateinit var rowAutoStop: View
+    private lateinit var spnAutoStop: Spinner
     private lateinit var btnStart: Button
     private lateinit var btnStop: Button
     private lateinit var txtState: TextView
@@ -97,6 +105,15 @@ class MainActivity : AppCompatActivity() {
         )
         spnRate.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, rates.map { "$it Hz" })
         spnRate.setSelection(rates.size - 1)
+        spnAutoStop.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            autoStops.map { if (it == 0) "Off" else "$it s" }
+        )
+        spnAutoStop.setSelection(autoStops.indexOf(60))
+        spnAutoStop.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) = applyModeUi()
+            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+        }
 
         grpMode.setOnCheckedChangeListener { _, _ -> applyModeUi() }
         chkEvaluate.setOnCheckedChangeListener { _, _ -> applyModeUi() }
@@ -129,6 +146,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshSessionList()
+        importFromPc()
     }
 
     private fun bindViews() {
@@ -147,6 +165,8 @@ class MainActivity : AppCompatActivity() {
         swSilent = findViewById(R.id.swSilent)
         swRestore = findViewById(R.id.swRestore)
         edtSilentWindows = findViewById(R.id.edtSilentWindows)
+        rowAutoStop = findViewById(R.id.rowAutoStop)
+        spnAutoStop = findViewById(R.id.spnAutoStop)
         btnStart = findViewById(R.id.btnStart)
         btnStop = findViewById(R.id.btnStop)
         txtState = findViewById(R.id.txtState)
@@ -164,11 +184,16 @@ class MainActivity : AppCompatActivity() {
         groupLabel.visibility = if (!recognise || evaluating) View.VISIBLE else View.GONE
         txtPrediction.visibility = if (recognise) View.VISIBLE else View.GONE
         txtRinger.visibility = if (recognise) View.VISIBLE else View.GONE
+        // An evaluation run already has its own Duration/Countdown fields.
+        rowAutoStop.visibility = if (recognise && !evaluating) View.VISIBLE else View.GONE
+        val autoStop = autoStops[spnAutoStop.selectedItemPosition.coerceAtLeast(0)]
         txtModeHelp.text = when {
             !recognise -> "Collect labelled data: choose the true context, Start, place the phone at the beep. " +
                 "No prediction is shown, so it cannot influence you."
             evaluating -> "Evaluation run: the true context is stored so live accuracy and false " +
                 "auto-silent triggers can be measured."
+            autoStop > 0 -> "Live recognition: press Start, put the phone away within $autoStopCountdownS s. " +
+                "It beeps to start and stops by itself after $autoStop s (second beep) - no need to take it out."
             else -> "Live recognition: press Start and use the phone normally. Runs until Stop."
         }
         if (!recognise) txtPrediction.text = "—"
@@ -178,10 +203,13 @@ class MainActivity : AppCompatActivity() {
     private fun startSession() {
         val mode = if (isRecognise) Mode.RECOGNISE else Mode.RECORD
         val labelled = mode == Mode.RECORD || chkEvaluate.isChecked
-        // Plain Recognise mode: no ground truth, no countdown, runs until Stop.
+        // Plain Recognise mode: no ground truth. Runs until Stop, or - with auto-stop - for a
+        // fixed time after a short countdown so the phone can be put away first.
         val label = if (labelled) spnLabel.selectedItem as String else PhoneContext.UNKNOWN.label
-        val duration = if (labelled) edtDuration.text.toString().toIntOrNull() ?: 120 else 0
-        val countdown = if (labelled) edtCountdown.text.toString().toIntOrNull() ?: 5 else 0
+        val autoStop = if (mode == Mode.RECOGNISE && !labelled) autoStops[spnAutoStop.selectedItemPosition] else 0
+        val duration = if (labelled) edtDuration.text.toString().toIntOrNull() ?: 120 else autoStop
+        val countdown = if (labelled) edtCountdown.text.toString().toIntOrNull() ?: 5
+                        else if (autoStop > 0) autoStopCountdownS else 0
 
         if (mode == Mode.RECOGNISE && swSilent.isChecked &&
             !getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
@@ -222,14 +250,18 @@ class MainActivity : AppCompatActivity() {
             SessionStatus.State.COUNTDOWN -> "Starting in ${s.countdownLeft} s · ${s.message}"
             SessionStatus.State.RECORDING ->
                 (if (s.mode == Mode.RECORD) "RECORDING" else "RECOGNISING") + labelText + " · ${s.targetHz} Hz · " +
-                    String.format(Locale.US, "%.0f/%s s", s.elapsedS, if (s.plannedS > 0) s.plannedS.toString() else "∞")
+                    String.format(Locale.US, "%.0f/%s s", s.elapsedS, if (s.plannedS > 0) s.plannedS.toString() else "∞") +
+                    (if (s.plannedS > 0) String.format(Locale.US, " · auto-stop in %.0f s",
+                        (s.plannedS - s.elapsedS).coerceAtLeast(0.0)) else "")
         }
 
         // ---- Recognise mode: the prediction is the main output ----
         if (s.mode == Mode.RECOGNISE || isRecognise) {
 //            val p = if (busy) s.lastPrediction else null
 //            txtPrediction.text = p?.label?.uppercase() ?: if (busy) "…" else "—"
-            val p = s.lastPrediction
+            // After a session the whole-session verdict is shown, not the last window
+            // (which is usually the phone being taken out to press Stop).
+            val p = if (!busy && s.summary != null) s.summary.verdict else s.lastPrediction
 
             txtPrediction.text = when {
                 p != null -> p.label.uppercase()
@@ -275,8 +307,27 @@ class MainActivity : AppCompatActivity() {
             }
             txtLive.text = sb.toString()
         } else if (s.state == SessionStatus.State.IDLE) {
+            val r = s.summary
+            if (r != null && s.mode == Mode.RECOGNISE) txtLive.text = summaryText(r)
             refreshSessionList()
         }
+    }
+
+    /** e.g. "Session result: POCKET (28 of 30 windows)\npocket 28 · bag 2 · …" */
+    private fun summaryText(r: PredictionSummary): String {
+        val sb = StringBuilder()
+        sb.append(
+            if (r.verdict == null) "Session result: no valid windows"
+            else "Session result: ${r.verdict.label.uppercase()} (${r.verdictCount} of ${r.windowsUsed} windows)"
+        )
+        sb.append("\n" + PhoneContext.LABELLED.joinToString(" · ") { "${it.label} ${r.counts[it] ?: 0}" })
+        if (r.unknown > 0) sb.append(" · invalid ${r.unknown}")
+        if (r.trimmed > 0) sb.append("\nlast ${r.trimmed} windows ignored (phone taken out to stop)")
+        if (r.evaluated > 0) {
+            sb.append(String.format(Locale.US, "\naccuracy %.1f%% (%d/%d)",
+                100.0 * r.correct / r.evaluated, r.correct, r.evaluated))
+        }
+        return sb.toString()
     }
 
     private fun refreshSessionList() {
@@ -299,11 +350,21 @@ class MainActivity : AppCompatActivity() {
             box.addView(input)
             return input
         }
-        val still = field("stillStd (m/s²): below = DESK", t.stillStd)
+        val still = field("stillStd (m/s²): below = still (DESK, or BAG if dark)", t.stillStd)
         val lux = field("handLux (lx): at/above & not covered = HAND", t.handLux)
         val near = field("proxNearFrac (0-1): at/above = covered", t.proxNearFrac)
         val pb = field("pocketBagStd (m/s²): at/above = POCKET else BAG", t.pocketBagStd)
-        AlertDialog.Builder(this)
+        val dark = field("darkLux (lx): still & below (or covered) = BAG", t.darkLux)
+        lateinit var dialog: AlertDialog
+        // Import results/thresholds_tuned.json written by analysis/analyze.py (no typing).
+        box.addView(Button(this).apply {
+            text = "Import thresholds_tuned.json…"
+            setOnClickListener {
+                dialog.dismiss()
+                pickThresholdFile.launch(arrayOf("*/*"))   // .json has no reliable MIME type
+            }
+        }, 0)
+        dialog = AlertDialog.Builder(this)
             .setTitle("Rule thresholds")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
@@ -312,7 +373,8 @@ class MainActivity : AppCompatActivity() {
                         stillStd = still.text.toString().toDoubleOrNull() ?: t.stillStd,
                         handLux = lux.text.toString().toDoubleOrNull() ?: t.handLux,
                         proxNearFrac = near.text.toString().toDoubleOrNull() ?: t.proxNearFrac,
-                        pocketBagStd = pb.text.toString().toDoubleOrNull() ?: t.pocketBagStd
+                        pocketBagStd = pb.text.toString().toDoubleOrNull() ?: t.pocketBagStd,
+                        darkLux = dark.text.toString().toDoubleOrNull() ?: t.darkLux
                     )
                 )
                 Toast.makeText(this, "Saved - used from the next session", Toast.LENGTH_SHORT).show()
@@ -320,6 +382,50 @@ class MainActivity : AppCompatActivity() {
             .setNeutralButton("Defaults") { _, _ -> ThresholdStore.save(this, Thresholds()) }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /** File picker for thresholds_tuned.json (sent to the phone by Drive, WhatsApp, USB, …). */
+    private val pickThresholdFile =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) importThresholds(uri)
+        }
+
+    /**
+     * Reads thresholds_tuned.json and saves it. The file holds one set per sampling rate
+     * ("50Hz", "25Hz", …) plus "all_rates"; the set for the currently selected rate is used,
+     * falling back to "all_rates". A plain {"stillStd": …} object is accepted too.
+     * Missing keys keep their current value; impossible values are rejected.
+     */
+    private fun importThresholds(uri: android.net.Uri) {
+        val hz = rates[spnRate.selectedItemPosition]
+        val result = runCatching {
+            val text = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+            ThresholdStore.parseTuned(text, hz, ThresholdStore.load(this))
+        }
+        result.onSuccess { (_, t) -> ThresholdStore.save(this, t) }
+        showImportResult(result, "file")
+    }
+
+    /** Picks up thresholds_tuned.json pushed from the PC by tools/push_thresholds.py. */
+    private fun importFromPc() {
+        if (SensorRecordingService.status.value?.state != SessionStatus.State.IDLE) return
+        val result = ThresholdStore.importInbox(this, rates[spnRate.selectedItemPosition]) ?: return
+        showImportResult(result, "PC (USB)")
+    }
+
+    private fun showImportResult(result: Result<Pair<String, Thresholds>>, source: String) {
+        result.onSuccess { (key, t) ->
+            AlertDialog.Builder(this)
+                .setTitle("Thresholds imported from $source ($key)")
+                .setMessage(String.format(Locale.US,
+                    "stillStd = %.4f\nhandLux = %.2f\nproxNearFrac = %.2f\npocketBagStd = %.4f\ndarkLux = %.2f\n\n" +
+                        "Used from the next session.",
+                    t.stillStd, t.handLux, t.proxNearFrac, t.pocketBagStd, t.darkLux))
+                .setPositiveButton("OK", null)
+                .show()
+        }.onFailure { e ->
+            Toast.makeText(this, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Shows the sensor details we must report (name, vendor, min delay, range...). */
@@ -335,14 +441,25 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Zips every session folder and opens the Android share sheet (Drive, email, …).
-     *  An alternative is `adb pull` - see the execution guide. */
+    /** Zips the labelled session folders and opens the Android share sheet (Drive, email, …).
+     *  Exported: Record sessions and Recognise *Evaluation runs* (they have a true label, so
+     *  analyze.py can measure live accuracy). Skipped: plain Recognise sessions without a
+     *  label ("<time>_recognise_unknown_…"); they stay on the phone and can still be copied
+     *  with `adb pull` if needed (e.g. for the auto-silent twist) - see the execution guide. */
     private fun exportZip() {
         val root = SensorRecordingService.sessionsRoot(this)
-        val files = root.walkTopDown().filter { it.isFile }.toList()
+        val dirs = root.listFiles()?.filter { it.isDirectory } ?: emptyList()
+        val unlabelled = "_${Mode.RECOGNISE.name.lowercase()}_${PhoneContext.UNKNOWN.label}_"
+        val (skipped, exported) = dirs.partition { unlabelled in it.name }
+        val files = exported.flatMap { d -> d.walkTopDown().filter { it.isFile }.toList() }
         if (files.isEmpty()) {
-            Toast.makeText(this, "No sessions yet", Toast.LENGTH_SHORT).show()
+            val why = if (skipped.isNotEmpty()) " (unlabelled Recognise sessions are not exported)" else ""
+            Toast.makeText(this, "No labelled sessions to export$why", Toast.LENGTH_LONG).show()
             return
+        }
+        if (skipped.isNotEmpty()) {
+            Toast.makeText(this, "Exporting ${exported.size} labelled sessions; " +
+                "${skipped.size} unlabelled Recognise sessions skipped", Toast.LENGTH_LONG).show()
         }
         val outDir = File(cacheDir, "exports").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())

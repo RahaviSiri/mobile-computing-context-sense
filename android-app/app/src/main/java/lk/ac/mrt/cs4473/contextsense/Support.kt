@@ -18,7 +18,8 @@ object ThresholdStore {
             stillStd = p.getFloat("stillStd", d.stillStd.toFloat()).toDouble(),
             handLux = p.getFloat("handLux", d.handLux.toFloat()).toDouble(),
             proxNearFrac = p.getFloat("proxNearFrac", d.proxNearFrac.toFloat()).toDouble(),
-            pocketBagStd = p.getFloat("pocketBagStd", d.pocketBagStd.toFloat()).toDouble()
+            pocketBagStd = p.getFloat("pocketBagStd", d.pocketBagStd.toFloat()).toDouble(),
+            darkLux = p.getFloat("darkLux", d.darkLux.toFloat()).toDouble()
         )
     }
 
@@ -28,7 +29,58 @@ object ThresholdStore {
             .putFloat("handLux", t.handLux.toFloat())
             .putFloat("proxNearFrac", t.proxNearFrac.toFloat())
             .putFloat("pocketBagStd", t.pocketBagStd.toFloat())
+            .putFloat("darkLux", t.darkLux.toFloat())
             .apply()
+    }
+
+    /** File name that tools/push_thresholds.py copies onto the phone over USB (adb). */
+    const val INBOX_NAME = "thresholds_tuned.json"
+
+    /**
+     * Parses analysis/analyze.py's thresholds_tuned.json. It holds one set per sampling rate
+     * ("50Hz", "25Hz", …) plus "all_rates"; the set for [hz] is used, falling back to
+     * "all_rates". A plain {"stillStd": …} object is accepted too. Missing keys keep their
+     * [current] value; impossible values throw. Returns (section used, thresholds).
+     */
+    fun parseTuned(text: String, hz: Int, current: Thresholds): Pair<String, Thresholds> {
+        val root = JSONObject(text.trimStart('﻿'))
+        val (key, o) = when {
+            root.has("${hz}Hz") -> "${hz}Hz" to root.getJSONObject("${hz}Hz")
+            root.has("all_rates") -> "all_rates" to root.getJSONObject("all_rates")
+            root.has("stillStd") -> "file" to root
+            else -> error("no \"${hz}Hz\" or \"all_rates\" section - is this thresholds_tuned.json?")
+        }
+        fun v(name: String, old: Double): Double {
+            val x = o.optDouble(name, old)
+            require(x.isFinite() && x >= 0) { "$name = $x is not a valid value" }
+            return x
+        }
+        val t = Thresholds(
+            stillStd = v("stillStd", current.stillStd),
+            handLux = v("handLux", current.handLux),
+            proxNearFrac = v("proxNearFrac", current.proxNearFrac),
+            pocketBagStd = v("pocketBagStd", current.pocketBagStd),
+            darkLux = v("darkLux", current.darkLux)
+        )
+        require(t.proxNearFrac <= 1.0) { "proxNearFrac must be between 0 and 1" }
+        return key to t
+    }
+
+    /**
+     * Imports a thresholds file pushed from the PC, if there is one. It is looked for in the
+     * app's external files folder (adb push) and internal files folder (adb run-as fallback).
+     * After reading, the file is renamed to thresholds_imported_<time>.json (or *_rejected_*)
+     * so it is applied only once. Returns null when there is no file.
+     */
+    fun importInbox(ctx: Context, hz: Int): Result<Pair<String, Thresholds>>? {
+        val f = listOfNotNull(ctx.getExternalFilesDir(null), ctx.filesDir)
+            .map { java.io.File(it, INBOX_NAME) }
+            .firstOrNull { it.isFile } ?: return null
+        val result = runCatching { parseTuned(f.readText(), hz, load(ctx)) }
+        result.onSuccess { (_, t) -> save(ctx, t) }
+        val tag = if (result.isSuccess) "imported" else "rejected"
+        f.renameTo(java.io.File(f.parentFile, "thresholds_${tag}_${System.currentTimeMillis()}.json"))
+        return result
     }
 
     fun toJson(t: Thresholds) = JSONObject()
@@ -36,6 +88,7 @@ object ThresholdStore {
         .put("handLux", t.handLux)
         .put("proxNearFrac", t.proxNearFrac)
         .put("pocketBagStd", t.pocketBagStd)
+        .put("darkLux", t.darkLux)
 }
 
 /** Everything the UI needs to display; published by the service through LiveData. */
@@ -58,6 +111,8 @@ data class SessionStatus(
     val lastAx: Float = 0f, val lastAy: Float = 0f, val lastAz: Float = 0f,
     val lastLight: Float = Float.NaN,
     val lastProx: Float = Float.NaN,
+    /** Whole-session result, set only when a session has finished. */
+    val summary: PredictionSummary? = null,
     val message: String = ""
 ) {
     enum class State { IDLE, COUNTDOWN, RECORDING }

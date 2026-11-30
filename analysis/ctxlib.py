@@ -30,6 +30,7 @@ class Thresholds:
     handLux: float = 20.0
     proxNearFrac: float = 0.5
     pocketBagStd: float = 2.5
+    darkLux: float = 10.0
 
     @staticmethod
     def from_dict(d: dict | None) -> "Thresholds":
@@ -51,10 +52,13 @@ def classify(f: pd.DataFrame, t: Thresholds) -> np.ndarray:
     with np.errstate(invalid="ignore"):
         still = std < t.stillStd
         covered = near >= t.proxNearFrac
+        dark = covered | (light < t.darkLux)              # NaN light -> False (as in Kotlin)
         hand = (~covered) & (light >= t.handLux)          # NaN light -> False (as in Kotlin)
         pocket = std >= t.pocketBagStd
 
-    out = np.where(still, "desk", np.where(hand, "hand", np.where(pocket, "pocket", "bag")))
+    # still & dark -> bag (e.g. a bag put down); still & exposed -> desk
+    out = np.where(still, np.where(dark, "bag", "desk"),
+                   np.where(hand, "hand", np.where(pocket, "pocket", "bag")))
     out = np.where(valid, out, "unknown")
     return out.astype(object)
 
@@ -273,18 +277,22 @@ def _best_split(x: np.ndarray, is_pos: np.ndarray, pos_below: bool) -> float:
 
 def tune_thresholds(f: pd.DataFrame, base: Thresholds | None = None) -> Thresholds:
     """Learns the three thresholds from labelled windows, one tree level at a time:
-    1) stillStd   : desk vs everything else, on mag_std
+    1) stillStd   : desk vs everything else, on mag_std, among windows that are NOT dark
+                    (still & dark windows become bag whatever stillStd is)
     2) handLux    : hand vs pocket/bag among moving & uncovered windows, on light_mean
     3) pocketBagStd: pocket vs bag among the remaining windows, on mag_std
-    proxNearFrac is kept at its (fixed) value."""
+    proxNearFrac and darkLux are kept at their (fixed) values."""
     t = Thresholds(**asdict(base)) if base else Thresholds()
     f = f[f["valid"]].copy()
     y = f["true_label"].to_numpy(object)
 
-    t.stillStd = _best_split(f["mag_std"].to_numpy(float), y == "desk", pos_below=True)
+    covered = f["prox_near_frac"].to_numpy(float) >= t.proxNearFrac
+    with np.errstate(invalid="ignore"):
+        dark = covered | (f["light_mean"].to_numpy(float) < t.darkLux)
+    exposed = ~dark if (~dark).any() else np.ones(len(f), bool)
+    t.stillStd = _best_split(f["mag_std"].to_numpy(float)[exposed], y[exposed] == "desk", pos_below=True)
 
     moving = f["mag_std"].to_numpy(float) >= t.stillStd
-    covered = f["prox_near_frac"].to_numpy(float) >= t.proxNearFrac
     sub = moving & ~covered & (y != "desk")
     if sub.any() and np.isfinite(f["light_mean"].to_numpy(float)[sub]).any():
         t.handLux = _best_split(f["light_mean"].to_numpy(float)[sub], y[sub] == "hand", pos_below=False)
