@@ -1,3 +1,0 @@
-window_idx,t_start_ns,t_end_ns,n,mag_mean,mag_std,mag_range,tilt_y,tilt_z,light_mean,light_max,light_events,prox_near_frac,mcr_hz,valid,true_label,pred_label
-0,617245031593820,617247031593820,100,9.799697,0.067355,0.362874,0.118297,0.992967,,7.020000,7,0.000000,16.500000,1,desk,desk
-1,617247031593820,617249031593820,100,9.802099,0.032930,0.347616,0.115926,0.993258,1.012500,1.012500,0,0.000000,26.000000,1,desk,desk

@@ -1,5 +1,0 @@
-t_ns,wall_ms,event,detail
-617189116556373,1795941401031,start,mode=RECOGNISE;label=unknown;hz=50;periodUs=20000
-617189116788092,1795941401031,accuracy,sensor=android.sensor.accelerometer;accuracy=3
-617189124205384,1795941401038,accuracy,sensor=android.sensor.proximity;accuracy=3
-617194129953038,1795941406044,stop,stopped_by_user
