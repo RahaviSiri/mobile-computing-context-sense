@@ -41,6 +41,10 @@ class SilentModeController(
     private var changedByUs = false    // true while the ringer is in a mode WE set
     private var previousMode = AudioManager.RINGER_MODE_NORMAL
     private var modeWeSet = AudioManager.RINGER_MODE_SILENT
+    // Do-Not-Disturb state before we silenced. On Android 9+ RINGER_MODE_SILENT switches DND
+    // on, and setting the ringer back to NORMAL does not always switch it off again.
+    private var previousFilter = NotificationManager.INTERRUPTION_FILTER_ALL
+    private var weTouchedDnd = false
 
     /** Called once per window with the predicted context. */
     fun onPrediction(pred: PhoneContext, windowIndex: Int) {
@@ -75,15 +79,22 @@ class SilentModeController(
             return
         }
         val target = if (nm.isNotificationPolicyAccessGranted) AudioManager.RINGER_MODE_SILENT
-                     else AudioManager.RINGER_MODE_VIBRATE
+        else AudioManager.RINGER_MODE_VIBRATE
         if (before == target) {                          // e.g. already on vibrate, no DND access
             log("vibrate_already_no_dnd_access", "window=$windowIndex")
             return
         }
+        val filterBefore = nm.currentInterruptionFilter
         try {
             audio.ringerMode = target
             previousMode = before
-            modeWeSet = audio.ringerMode
+            // Remember what we ASKED for. Reading audio.ringerMode back here is unreliable:
+            // the change (and the DND switch it causes) is applied asynchronously, so many
+            // phones still report the old mode at this point.
+            modeWeSet = target
+            weTouchedDnd = target == AudioManager.RINGER_MODE_SILENT
+            previousFilter = if (filterBefore == NotificationManager.INTERRUPTION_FILTER_UNKNOWN)
+                NotificationManager.INTERRUPTION_FILTER_ALL else filterBefore
             changedByUs = true
             val ev = if (target == AudioManager.RINGER_MODE_SILENT) "silent_set" else "vibrate_set_no_dnd_access"
             log(ev, "window=$windowIndex;from=${name(before)};to=${name(modeWeSet)}")
@@ -95,15 +106,26 @@ class SilentModeController(
     private fun restore(windowIndex: Int, reason: String) {
         changedByUs = false
         val current = audio.ringerMode
-        if (current != modeWeSet) {
-            // The user changed the sound mode by hand while on the desk: respect it.
+        // The phone may report SILENT or VIBRATE for the quiet state we set (DND can make it
+        // switch between the two by itself), so both count as "still ours". Only if the ringer
+        // is back on NORMAL did the user turn the sound on by hand: respect that.
+        if (current == AudioManager.RINGER_MODE_NORMAL && previousMode != AudioManager.RINGER_MODE_NORMAL) {
             log("restore_skipped_user_changed", "window=$windowIndex;reason=$reason;current=${name(current)}")
             return
         }
         try {
+            // Switch DND back to what it was first, otherwise it can keep the phone quiet
+            // (or flip the ringer back to silent) even after the ringer mode is restored.
+            if (weTouchedDnd && nm.isNotificationPolicyAccessGranted &&
+                nm.currentInterruptionFilter != previousFilter
+            ) {
+                nm.setInterruptionFilter(previousFilter)
+            }
+            weTouchedDnd = false
             audio.ringerMode = previousMode
-            log("restore_set", "window=$windowIndex;reason=$reason;from=${name(current)};to=${name(audio.ringerMode)}")
-        } catch (e: SecurityException) {
+            log("restore_set", "window=$windowIndex;reason=$reason;from=${name(current)};to=${name(previousMode)}" +
+                    ";reported=${name(audio.ringerMode)};set=${name(modeWeSet)}")
+        } catch (e: RuntimeException) {   // SecurityException / IllegalArgumentException
             log("restore_failed", "window=$windowIndex;reason=$reason;error=${e.message}")
         }
     }
