@@ -129,6 +129,7 @@ def _features_for(block: pd.DataFrame, expected: int, window_s: float) -> dict:
     near = block["prox_near"].to_numpy(int)
     d = mag - mag_mean
     s = d >= 0
+    # measures how frequently the acceleration magnitude crosses its mean value
     crossings = int(np.count_nonzero(s[1:] != s[:-1]))
     return dict(
         n=n,
@@ -137,10 +138,12 @@ def _features_for(block: pd.DataFrame, expected: int, window_s: float) -> dict:
         mag_range=mag.max() - mag.min(),
         tilt_y=gy / g if g > 0 else 0.0,
         tilt_z=gz / g if g > 0 else 0.0,
+        # average brightness during the window, measured in lux.
         light_mean=light.mean(),
         # Kotlin ignores NaN when taking the max (NaN > x is false) -> use nanmax here.
         light_max=float(np.nanmax(light)) if np.isfinite(light).any() else float("nan"),
         light_events=int(le[-1] - le[0]),
+        # proportion of proximity readings where an object is detected nearby.
         prox_near_frac=near.mean(),
         mcr_hz=crossings / window_s,
         valid=bool(valid),

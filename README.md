@@ -29,13 +29,11 @@ ContextSense/
 │   └── tests/  test_ctxlib.py (unit tests), make_synthetic_data.py (pipeline test ONLY)
 ├── data/raw/           ← put the exported session folders here (raw data, never edited)
 ├── results/            ← tables written by analyze.py
-├── report/             main.tex (two-column report) + generated/ (figures & numbers from analyze.py)
-├── docs/               Execution guide and code explanation (PDF + Markdown)
 ├── tools/make_package.py   builds the submission ZIP
 └── AI_USAGE_LOG.md     source attribution and AI-usage log (required)
 ```
 
-## Quick start (full details in `docs/EXECUTION_GUIDE.md`)
+## Quick start
 
 ```bash
 # 1. Phone app (Android Studio: File > Open > android-app, then Run ▶) or:
@@ -53,19 +51,14 @@ pip install -r analysis/requirements.txt
 python analysis/tests/test_ctxlib.py
 python analysis/analyze.py --data data/raw --out results
 
-# 4. Report (or upload report/ to Overleaf)
-cd report && pdflatex main && pdflatex main
-
-# 5. Data package
+# 4. Data package
 cd .. && python tools/make_package.py
 ```
 
 ## Data and honesty
 
 All numbers in the report are produced by `analysis/analyze.py` from the raw files in `data/raw/`.
-`analysis/tests/make_synthetic_data.py` creates **fake** data only to check that the scripts run;
-`analyze.py` refuses such data unless `--allow-synthetic` is given and then watermarks every figure.
-Synthetic data must never be used in the report.
+`analysis/tests/make_synthetic_data.py` creates **fake** data only to check that the scripts run.
 
 Requirements: Android Studio (2024.2 or newer, with Android SDK 35), a phone with Android 8.0+,
-Python 3.10+, and a LaTeX distribution or Overleaf.
+Python 3.10+.
